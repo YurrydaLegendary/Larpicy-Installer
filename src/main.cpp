@@ -38,7 +38,7 @@ class $modify(GJBaseGameLayer) {
             label->setPosition({5.f, CCDirector::get()->getWinSize().height - 20.f});
             this->addChild(label, 1000);
         }
-        auto text = "Frame: " + std::to_string(frameNow())
+        auto text = "Larp Counter\nFrame: " + std::to_string(frameNow())
             + "\nPress: " + std::to_string(m_fields->press)
             + "\nRelease: " + std::to_string(m_fields->release);
         label->setString(text.c_str());
