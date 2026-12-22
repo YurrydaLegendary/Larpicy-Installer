@@ -57,3 +57,37 @@ class $modify(GJBaseGameLayer) {
         showFrames();
     }
 };
+
+#include <Geode/modify/PlayLayer.hpp>
+#include <fstream>
+
+struct Input { int frame; bool down; bool p1; };
+static std::vector<Input> s_inputs;
+
+class $modify(RecorderLayer, GJBaseGameLayer) {
+    void handleButton(bool down, int button, bool isPlayer1) {
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+        if (button != 1 || !PlayLayer::get()) return;
+        int frame = static_cast<int>(m_gameState.m_levelTime * 240.0);
+        s_inputs.push_back({frame, down, isPlayer1});
+    }
+};
+
+class $modify(PlayLayer) {
+    void resetLevel() {
+        PlayLayer::resetLevel();
+        s_inputs.clear();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+        if (m_isPracticeMode) return;
+        auto name = std::to_string(m_level->m_levelID.value()) + ".txt";
+        std::ofstream file(Mod::get()->getSaveDir() / name);
+        for (auto const& in : s_inputs) {
+            file << in.frame << ' ' << in.down << ' ' << in.p1 << '\n';
+        }
+        auto msg = "Saved " + std::to_string(s_inputs.size()) + " inputs";
+        Notification::create(msg.c_str(), NotificationIcon::Success)->show();
+    }
+};
