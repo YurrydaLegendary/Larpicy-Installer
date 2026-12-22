@@ -92,3 +92,31 @@ class $modify(PlayLayer) {
         Notification::create(msg.c_str(), NotificationIcon::Success)->show();
     }
 };
+
+#include <sstream>
+
+class $modify(ReplayLayer, GJBaseGameLayer) {
+    struct Fields { std::vector<Input> macro; size_t next = 0; int last = -1; };
+
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        auto play = PlayLayer::get();
+        if (play && play->m_isPracticeMode && Mod::get()->getSettingValue<bool>("replay")) {
+            int frame = static_cast<int>(m_gameState.m_levelTime * 240.0);
+            auto f = m_fields.self();
+            if (f->last < 0 || frame < f->last) {
+                f->macro.clear();
+                f->next = 0;
+                auto name = std::to_string(play->m_level->m_levelID.value()) + ".txt";
+                std::istringstream in(utils::file::readString(Mod::get()->getSaveDir() / name).unwrapOr(""));
+                Input i;
+                while (in >> i.frame >> i.down >> i.p1) f->macro.push_back(i);
+            }
+            f->last = frame;
+            while (f->next < f->macro.size() && f->macro[f->next].frame <= frame) {
+                auto input = f->macro[f->next++];
+                this->handleButton(input.down, 1, input.p1);
+            }
+        }
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+    }
+};
