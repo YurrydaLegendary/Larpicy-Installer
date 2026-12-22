@@ -83,10 +83,11 @@ class $modify(PlayLayer) {
         PlayLayer::levelComplete();
         if (m_isPracticeMode) return;
         auto name = std::to_string(m_level->m_levelID.value()) + ".txt";
-        std::ofstream file(Mod::get()->getSaveDir() / name);
+        std::string data;
         for (auto const& in : s_inputs) {
-            file << in.frame << ' ' << in.down << ' ' << in.p1 << '\n';
+            data += std::to_string(in.frame) + " " + std::to_string(in.down) + " " + std::to_string(in.p1) + "\n";
         }
+        if (utils::file::writeString(Mod::get()->getSaveDir() / name, data).isErr()) return;
         auto msg = "Saved " + std::to_string(s_inputs.size()) + " inputs";
         Notification::create(msg.c_str(), NotificationIcon::Success)->show();
     }
