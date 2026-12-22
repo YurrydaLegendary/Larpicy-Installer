@@ -22,22 +22,38 @@ class $modify(MyMenuLayer, MenuLayer) {
 #include <Geode/modify/GJBaseGameLayer.hpp>
 
 class $modify(GJBaseGameLayer) {
-    struct Fields { int clicks = 0; };
+    struct Fields { int press = 0; int release = 0; };
+
+    int frameNow() {
+        return static_cast<int>(m_gameState.m_levelTime * 240.0);
+    }
+
+    void showFrames() {
+        auto label = static_cast<CCLabelBMFont*>(this->getChildByID("frame-counter"_spr));
+        if (!label) {
+            label = CCLabelBMFont::create("", "bigFont.fnt");
+            label->setID("frame-counter"_spr);
+            label->setScale(0.4f);
+            label->setAnchorPoint({0.f, 1.f});
+            label->setPosition({5.f, CCDirector::get()->getWinSize().height - 20.f});
+            this->addChild(label, 1000);
+        }
+        auto text = "Frame: " + std::to_string(frameNow())
+            + "\nPress: " + std::to_string(m_fields->press)
+            + "\nRelease: " + std::to_string(m_fields->release);
+        label->setString(text.c_str());
+    }
+
+    void update(float dt) {
+        GJBaseGameLayer::update(dt);
+        showFrames();
+    }
 
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if (!down || button != 1) return;
-
-        auto label = static_cast<CCLabelBMFont*>(this->getChildByID("click-counter"_spr));
-        if (!label) {
-            label = CCLabelBMFont::create("", "bigFont.fnt");
-            label->setID("click-counter"_spr);
-            label->setScale(0.4f);
-            label->setAnchorPoint({0.f, 1.f});
-            label->setPosition({5.f, CCDirector::get()->getWinSize().height - 5.f});
-            this->addChild(label, 1000);
-        }
-        m_fields->clicks++;
-        label->setString(("Clicks: " + std::to_string(m_fields->clicks)).c_str());
+        if (button != 1) return;
+        if (down) m_fields->press = frameNow();
+        else m_fields->release = frameNow();
+        showFrames();
     }
 };
