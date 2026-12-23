@@ -76,12 +76,20 @@ class $modify(RecorderLayer, GJBaseGameLayer) {
 class $modify(PlayLayer) {
     void resetLevel() {
         PlayLayer::resetLevel();
-        s_inputs.clear();
+        int now = static_cast<int>(m_gameState.m_levelTime * 240.0);
+        std::erase_if(s_inputs, [now](Input const& in) { return in.frame >= now; });
+        for (bool p1 : {true, false}) {
+            for (auto it = s_inputs.rbegin(); it != s_inputs.rend(); ++it) {
+                if (it->p1 != p1) continue;
+                if (it->down) s_inputs.push_back({now, false, p1});
+                break;
+            }
+        }
     }
 
     void levelComplete() {
         PlayLayer::levelComplete();
-        if (m_isPracticeMode) return;
+        
         auto name = std::to_string(m_level->m_levelID.value()) + ".txt";
         std::string data;
         for (auto const& in : s_inputs) {
