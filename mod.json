@@ -19,11 +19,6 @@
             "type": "bool",
             "name": "Larp Counter",
             "default": true
-        },
-        "replay": {
-            "type": "bool",
-            "name": "Macro Replay",
-            "default": false
         }
     },
     "resources": {
