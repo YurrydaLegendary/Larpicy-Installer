@@ -16,7 +16,16 @@ class $modify(MyMenuLayer, MenuLayer) {
         return true;
     }
     void onLarpicy(CCObject*) {
-        openSettingsPopup(Mod::get());
+        if (Mod::get()->getSavedValue<bool>("installed")) {
+            openSettingsPopup(Mod::get());
+            return;
+        }
+        createQuickPopup("Larpicy Installer", "Install Larp Counter and Macro?", "Cancel", "Install",
+            [](auto, bool install) {
+                if (!install) return;
+                Mod::get()->setSavedValue("installed", true);
+                Notification::create("Installed!", NotificationIcon::Success)->show();
+            });
     }
 };
 
@@ -30,7 +39,7 @@ class $modify(GJBaseGameLayer) {
     }
 
     void showFrames() {
-        if (!Mod::get()->getSettingValue<bool>("counter")) return;
+        if (!Mod::get()->getSettingValue<bool>("counter") || !Mod::get()->getSavedValue<bool>("installed")) return;
         auto label = static_cast<CCLabelBMFont*>(this->getChildByID("frame-counter"_spr));
         if (!label) {
             label = CCLabelBMFont::create("", "bigFont.fnt");
@@ -69,7 +78,7 @@ static std::vector<Input> s_inputs;
 class $modify(RecorderLayer, GJBaseGameLayer) {
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if (button != 1 || !PlayLayer::get()) return;
+        if (button != 1 || !PlayLayer::get() || !Mod::get()->getSavedValue<bool>("installed")) return;
         int frame = static_cast<int>(m_gameState.m_levelTime * 240.0);
         s_inputs.push_back({frame, down, isPlayer1});
     }
@@ -110,7 +119,7 @@ class $modify(ReplayLayer, GJBaseGameLayer) {
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         auto play = PlayLayer::get();
-        if (play && play->m_isPracticeMode && Mod::get()->getSettingValue<bool>("replay")) {
+        if (play && play->m_isPracticeMode && Mod::get()->getSavedValue<bool>("installed") && Mod::get()->getSettingValue<bool>("replay")) {
             int frame = static_cast<int>(m_gameState.m_levelTime * 240.0);
             auto f = m_fields.self();
             if (f->last < 0 || frame < f->last) {
