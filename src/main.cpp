@@ -7,7 +7,7 @@ class $modify(MyMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
         auto button = CCMenuItemSpriteExtra::create(
-            CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
+            [] { auto icon = CCSprite::create("rook.png"_spr); icon->setScale(42.f / icon->getContentSize().width); return icon; }(),
             this, menu_selector(MyMenuLayer::onLarpicy));
         if (auto menu = this->getChildByID("bottom-menu")) {
             menu->addChild(button);

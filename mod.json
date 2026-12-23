@@ -25,5 +25,10 @@
             "name": "Macro Replay",
             "default": false
         }
+    },
+    "resources": {
+        "files": [
+            "resources/*.png"
+        ]
     }
 }
