@@ -1,4 +1,5 @@
 #include <Geode/Geode.hpp>
+#include <Geode/ui/GeodeUI.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 using namespace geode::prelude;
 
@@ -15,7 +16,7 @@ class $modify(MyMenuLayer, MenuLayer) {
         return true;
     }
     void onLarpicy(CCObject*) {
-        FLAlertLayer::create("Larpicy", "Larpicy is loaded!", "OK")->show();
+        openSettingsPopup(Mod::get());
     }
 };
 
@@ -29,6 +30,7 @@ class $modify(GJBaseGameLayer) {
     }
 
     void showFrames() {
+        if (!Mod::get()->getSettingValue<bool>("counter")) return;
         auto label = static_cast<CCLabelBMFont*>(this->getChildByID("frame-counter"_spr));
         if (!label) {
             label = CCLabelBMFont::create("", "bigFont.fnt");
@@ -118,6 +120,7 @@ class $modify(ReplayLayer, GJBaseGameLayer) {
                 std::istringstream in(utils::file::readString(Mod::get()->getSaveDir() / name).unwrapOr(""));
                 Input i;
                 while (in >> i.frame >> i.down >> i.p1) f->macro.push_back(i);
+                Notification::create(("Loaded " + std::to_string(f->macro.size()) + " inputs").c_str())->show();
             }
             f->last = frame;
             while (f->next < f->macro.size() && f->macro[f->next].frame <= frame) {

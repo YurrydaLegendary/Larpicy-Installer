@@ -15,9 +15,14 @@
         "geode.node-ids": ">=v1.23.3"
     },
     "settings": {
+        "counter": {
+            "type": "bool",
+            "name": "Larp Counter",
+            "default": true
+        },
         "replay": {
             "type": "bool",
-            "name": "Larp Replay",
+            "name": "Macro Replay",
             "default": false
         }
     }
