@@ -20,6 +20,12 @@ static auto pathFor(PlayLayer* play) {
     return Mod::get()->getSaveDir() / (std::to_string(play->m_level->m_levelID.value()) + ".txt");
 }
 
+static void larpSound(int fps) {
+    float speed = fps == 30 ? 1.5f : fps == 60 ? 1.05f : fps == 120 ? 0.74f : fps == 480 ? 0.35f : 0.5f;
+    FMODAudioEngine::sharedEngine()->playEffect("gold01.ogg", speed, 1.f, 1.f);
+    Notification::create(fps >= 1000 ? std::string("1000+") : std::to_string(fps))->show();
+}
+
 class $modify(LarpMenu, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
@@ -57,6 +63,9 @@ class $modify(LarpPause, PauseLayer) {
         replay->setPosition({0.f, -20.f});
         menu->addChild(record);
         menu->addChild(replay);
+        auto test = CCMenuItemSpriteExtra::create(ButtonSprite::create("Sound"), this, menu_selector(LarpPause::onLarpSound));
+        test->setPosition({0.f, -60.f});
+        menu->addChild(test);
         menu->setID("larp-macro"_spr);
         menu->setVisible(false);
         this->addChild(menu, 100);
@@ -64,6 +73,11 @@ class $modify(LarpPause, PauseLayer) {
         toggle->setPosition({50.f, CCDirector::get()->getWinSize().height / 2 + 65.f});
         toggle->addChild(CCMenuItemSpriteExtra::create([] { auto b = CCSprite::create("bishop.png"_spr); b->setScale(42.f / b->getContentSize().width); return b; }(), this, menu_selector(LarpPause::onLarpToggle)));
         this->addChild(toggle, 100);
+    }
+    void onLarpSound(CCObject*) {
+        static int next = 0;
+        int windows[] = {30, 60, 120, 240, 480, 1000};
+        larpSound(windows[next++ % 6]);
     }
     void onLarpToggle(CCObject*) {
         if (auto m = this->getChildByID("larp-macro"_spr)) m->setVisible(!m->isVisible());
