@@ -46,15 +46,15 @@ class $modify(LarpPause, PauseLayer) {
         if (!installed()) return;
         auto menu = CCMenu::create();
         menu->setPosition({50.f, CCDirector::get()->getWinSize().height / 2});
-        auto record = CCMenuItemSpriteExtra::create(ButtonSprite::create("Record"), this, menu_selector(LarpPause::onRecord));
-        auto replay = CCMenuItemSpriteExtra::create(ButtonSprite::create("Replay"), this, menu_selector(LarpPause::onReplay));
+        auto record = CCMenuItemSpriteExtra::create(ButtonSprite::create("Record"), this, menu_selector(LarpPause::onLarpRecord));
+        auto replay = CCMenuItemSpriteExtra::create(ButtonSprite::create("Replay"), this, menu_selector(LarpPause::onLarpReplay));
         record->setPosition({0.f, 20.f});
         replay->setPosition({0.f, -20.f});
         menu->addChild(record);
         menu->addChild(replay);
         this->addChild(menu, 100);
     }
-    void start(int mode) {
+    void larpStart(int mode) {
         auto play = PlayLayer::get();
         if (!play) return;
         s_inputs.clear();
@@ -73,8 +73,8 @@ class $modify(LarpPause, PauseLayer) {
         play->togglePracticeMode(true);
         play->resetLevelFromStart();
     }
-    void onRecord(CCObject*) { start(1); }
-    void onReplay(CCObject*) { start(2); }
+    void onLarpRecord(CCObject*) { larpStart(1); }
+    void onLarpReplay(CCObject*) { larpStart(2); }
 };
 
 class $modify(LarpPlay, PlayLayer) {
