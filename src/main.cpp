@@ -123,6 +123,8 @@ class $modify(LarpGame, GJBaseGameLayer) {
             while (s_next < s_inputs.size() && s_inputs[s_next].frame <= frameOf(this)) {
                 auto i = s_inputs[s_next++];
                 this->handleButton(i.down, 1, i.p1);
+                if (i.down && Mod::get()->getSettingValue<bool>("sound"))
+                    FMODAudioEngine::sharedEngine()->playEffect("playSound_01.ogg");
             }
         }
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
@@ -140,7 +142,8 @@ class $modify(LarpGame, GJBaseGameLayer) {
             this->addChild(label, 1000);
         }
         std::string text = s_mode == 1 ? "RECORDING\n" : s_mode == 2 ? "REPLAY\n" : "";
-        if (Mod::get()->getSettingValue<bool>("counter")) text += "Frame: " + std::to_string(frameOf(this));
+        if (Mod::get()->getSettingValue<bool>("counter")) text += "Frame: " + std::to_string(static_cast<int>(m_gameState.m_levelTime * Mod::get()->getSettingValue<int64_t>("fps")));
+        label->setScale(static_cast<float>(Mod::get()->getSettingValue<double>("size")));
         label->setString(text.c_str());
     }
 };
