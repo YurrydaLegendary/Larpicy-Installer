@@ -35,7 +35,6 @@ class $modify(LarpMenu, MenuLayer) {
         auto button = CCMenuItemSpriteExtra::create(icon, this, menu_selector(LarpMenu::onLarpicy));
         if (auto menu = this->getChildByID("bottom-menu")) {
             menu->addChild(button);
-            menu->addChild(CCMenuItemSpriteExtra::create([] { auto b = CCSprite::create("bishop.png"_spr); b->setScale(42.f / b->getContentSize().width); return b; }(), this, menu_selector(LarpMenu::onLarpBishop)));
             menu->updateLayout();
         }
         return true;
@@ -63,6 +62,9 @@ class $modify(LarpPause, PauseLayer) {
         replay->setPosition({0.f, -20.f});
         menu->addChild(record);
         menu->addChild(replay);
+        auto counter = CCMenuItemSpriteExtra::create(ButtonSprite::create("Counter"), this, menu_selector(LarpPause::onLarpCounter));
+        counter->setPosition({0.f, -100.f});
+        menu->addChild(counter);
         auto test = CCMenuItemSpriteExtra::create(ButtonSprite::create("Sound"), this, menu_selector(LarpPause::onLarpSound));
         test->setPosition({0.f, -60.f});
         menu->addChild(test);
@@ -78,6 +80,11 @@ class $modify(LarpPause, PauseLayer) {
         static int next = 0;
         int windows[] = {30, 60, 120, 240, 480, 1000};
         larpSound(windows[next++ % 6]);
+    }
+    void onLarpCounter(CCObject*) {
+        bool on = !Mod::get()->getSettingValue<bool>("counter");
+        Mod::get()->setSettingValue<bool>("counter", on);
+        Notification::create(on ? "Counter on" : "Counter off")->show();
     }
     void onLarpToggle(CCObject*) {
         if (auto m = this->getChildByID("larp-macro"_spr)) m->setVisible(!m->isVisible());
@@ -172,6 +179,7 @@ class $modify(LarpGame, GJBaseGameLayer) {
         std::string text = s_mode == 1 ? "RECORDING\n" : s_mode == 2 ? "REPLAY\n" : "";
         if (Mod::get()->getSettingValue<bool>("counter")) text += "Frame: " + std::to_string(static_cast<int>(m_gameState.m_levelTime * Mod::get()->getSettingValue<int64_t>("fps")));
         label->setScale(static_cast<float>(Mod::get()->getSettingValue<double>("size")));
+        if (s_mode == 2) text += "\n30 60 120 240 480 1000+";
         label->setString(text.c_str());
     }
 };
