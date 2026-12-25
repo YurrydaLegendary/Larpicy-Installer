@@ -29,13 +29,18 @@ class $modify(LarpMenu, MenuLayer) {
         auto button = CCMenuItemSpriteExtra::create(icon, this, menu_selector(LarpMenu::onLarpicy));
         if (auto menu = this->getChildByID("bottom-menu")) {
             menu->addChild(button);
+            menu->addChild(CCMenuItemSpriteExtra::create([] { auto b = CCSprite::create("bishop.png"_spr); b->setScale(42.f / b->getContentSize().width); return b; }(), this, menu_selector(LarpMenu::onLarpBishop)));
             menu->updateLayout();
         }
         return true;
     }
-    void onLarpicy(CCObject*) {
+    void onLarpBishop(CCObject*) {
         if (installed()) return openSettingsPopup(Mod::get());
-        createQuickPopup("Larpicy Installer", "Install Larp Counter and Macro?", "Cancel", "Install",
+        Notification::create("Install it with the rook first")->show();
+    }
+    void onLarpicy(CCObject*) {
+        if (installed()) return Notification::create("Frame Counter is installed")->show();
+        createQuickPopup("Larpicy Installer", "Install Frame Counter?", "Cancel", "Install",
             [](auto, bool yes) { if (yes) Mod::get()->setSavedValue("installed", true); });
     }
 };
@@ -52,7 +57,16 @@ class $modify(LarpPause, PauseLayer) {
         replay->setPosition({0.f, -20.f});
         menu->addChild(record);
         menu->addChild(replay);
+        menu->setID("larp-macro"_spr);
+        menu->setVisible(false);
         this->addChild(menu, 100);
+        auto toggle = CCMenu::create();
+        toggle->setPosition({50.f, CCDirector::get()->getWinSize().height / 2 + 65.f});
+        toggle->addChild(CCMenuItemSpriteExtra::create([] { auto b = CCSprite::create("bishop.png"_spr); b->setScale(42.f / b->getContentSize().width); return b; }(), this, menu_selector(LarpPause::onLarpToggle)));
+        this->addChild(toggle, 100);
+    }
+    void onLarpToggle(CCObject*) {
+        if (auto m = this->getChildByID("larp-macro"_spr)) m->setVisible(!m->isVisible());
     }
     void larpStart(int mode) {
         auto play = PlayLayer::get();
