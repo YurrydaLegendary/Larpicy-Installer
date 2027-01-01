@@ -1,236 +1,334 @@
 #include <Geode/Geode.hpp>
-#include <Geode/ui/GeodeUI.hpp>
+git add -A && git commit -m "Seria menus" && git pull --no-rebase --no-edit && git push
+#include <Geode/ui/Popup.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <sstream>
+
 using namespace geode::prelude;
 
 struct Input { int frame; bool down; bool p1; };
+struct SeriaNode { std::vector<int> toggles; int death; int next; };
+struct SeriaSegment { std::vector<SeriaNode> nodes; int start; };
+
 static std::vector<Input> s_inputs;
 static size_t s_next = 0;
-static int s_mode = 0;
-static bool s_held = false;
-static int s_deaths = 0, s_retries = 0;
-static size_t s_best = 0, s_reached = 0;
-static std::vector<int> s_cps;
-static std::vector<bool> s_plan, s_bestPlan; // 0 off, 1 record, 2 replay
-
+static int s_mode = 0; // 0 off, 1 record, 2 replay, 3 pathfinder
 static bool s_ready = false;
-static bool installed() { return s_ready; }
+
+// pathfinder state
+static std::vector<SeriaSegment> s_segments; // one per checkpoint
+static std::vector<SeriaNode> s_nodes;
+static std::vector<int> s_try; // frames where the button flips
+static size_t s_toggle = 0;
+static int s_start = 0, s_alive = 0, s_step = 3, s_deaths = 0, s_retries = 0;
+static bool s_held = false, s_counted = false;
+
 static int frameOf(GJBaseGameLayer* game) {
     return static_cast<int>(game->m_gameState.m_levelTime * 240.0);
 }
 static auto pathFor(PlayLayer* play) {
     return Mod::get()->getSaveDir() / (std::to_string(play->m_level->m_levelID.value()) + ".txt");
 }
+static bool flag(char const* key) { return Mod::get()->getSavedValue<bool>(key, true); }
+static int fpsSetting() { return Mod::get()->getSavedValue<int>("fps", 240); }
+static int sizeSetting() { return Mod::get()->getSavedValue<int>("size", 1); }
 
-static void larpSound(int fps) {
-    float speed = fps == 30 ? 1.5f : fps == 60 ? 1.05f : fps == 120 ? 0.74f : fps == 480 ? 0.35f : 0.5f;
-    FMODAudioEngine::sharedEngine()->playEffect("gold01.ogg", speed, 1.f, 1.f);
-    Notification::create(fps >= 1000 ? std::string("1000+") : std::to_string(fps))->show();
+static void pathReset() {
+    s_segments.clear();
+    s_nodes.clear();
+    s_try.clear();
+    s_toggle = 0;
+    s_start = s_alive = s_deaths = s_retries = 0;
+    s_step = 3;
+    s_held = s_counted = false;
 }
 
-static void pathDied(PlayLayer* play) {
-    static int tries = 0;
+// Builds the next click pattern, going back further from the last death each time.
+static bool pathNext() {
+    static constexpr int lengths[] = {3, 12, 36, 0};
+    while (true) {
+        while (!s_nodes.empty()) {
+            auto& node = s_nodes.back();
+            int back = (node.next / 4 + 1) * s_step;
+            int length = lengths[node.next % 4];
+            int at = node.death - back;
+            node.next++;
+            if (back > 360 || at <= s_start) {
+                s_nodes.pop_back();
+                continue;
+            }
+            s_try.clear();
+            for (int t : node.toggles)
+                if (t < at) s_try.push_back(t);
+            s_try.push_back(at);
+            if (length > 0) s_try.push_back(at + length);
+            return true;
+        }
+        if (s_segments.empty()) return false;
+        s_nodes = s_segments.back().nodes;
+        s_start = s_segments.back().start;
+        s_segments.pop_back();
+    }
+}
+
+static void pathDied() {
+    s_counted = true;
     s_deaths++;
     s_retries++;
-    if (s_reached + 1 > s_best && s_reached < s_plan.size()) {
-        s_best = s_reached + 1;
-        s_bestPlan.assign(s_plan.begin(), s_plan.begin() + s_best);
-        tries = 0;
-    } else tries++;
-    if (tries >= 360) {
-        if (!s_cps.empty()) {
-            play->removeCheckpoint(false);
-            s_cps.pop_back();
-        }
-        tries = s_retries = 0;
-        s_best = 0;
-        s_bestPlan.clear();
-    }
-    int from = s_cps.empty() ? 0 : s_cps.back();
-    std::erase_if(s_inputs, [from](Input const& i) { return i.frame >= from; });
-    size_t lengths[] = {2, 8, 30};
-    size_t back = tries % 120 + 1;
-    s_plan = s_bestPlan;
-    s_plan.resize(s_plan.size() > back ? s_plan.size() - back : 0);
-    if (!s_bestPlan.empty()) {
-        bool last = !s_plan.empty() && s_plan.back();
-        s_plan.insert(s_plan.end(), lengths[tries / 120 % 3], !last);
-        s_plan.push_back(last);
-    }
-    s_held = false;
-    s_reached = 0;
-}
-
-static void pathUpdate(GJBaseGameLayer* game) {
-    auto play = PlayLayer::get();
-    auto clock = CCDirector::get()->getScheduler();
-    if (play && s_mode == 3) clock->setTimeScale(3.f);
-    else if (clock->getTimeScale() == 3.f) clock->setTimeScale(1.f);
-    auto label = static_cast<CCLabelBMFont*>(game->getChildByID("larp-path"_spr));
-    if (!play || s_mode != 3) {
-        if (label) label->setVisible(false);
-        return;
-    }
-    if (!label) {
-        auto size = CCDirector::get()->getWinSize();
-        label = CCLabelBMFont::create("", "bigFont.fnt");
-        label->setID("larp-path"_spr);
-        label->setColor({40, 140, 255});
-        label->setScale(0.4f);
-        label->setAnchorPoint({1.f, 1.f});
-        label->setPosition({size.width - 5.f, size.height - 20.f});
-        game->addChild(label, 1000);
-    }
-    label->setVisible(true);
-    int from = s_cps.empty() ? 0 : s_cps.back();
-    if (!game->m_player1->m_isDead && frameOf(game) - from >= 360) {
-        if (s_held) {
-            game->handleButton(false, 1, true);
-            if (!s_inputs.empty()) s_inputs.back().frame--;
-            s_held = false;
-        }
-        s_cps.push_back(frameOf(game));
-        play->markCheckpoint();
-        s_plan.clear();
-        s_bestPlan.clear();
-        s_best = s_reached = 0;
+    if (s_nodes.empty() || s_alive > s_nodes.back().death + 4) {
+        s_nodes.push_back({s_try, s_alive, 0});
         s_retries = 0;
     }
-    label->setString(("Finding path\nFrames : " + std::to_string(frameOf(game)) +
-        "\nCheckpoints placed : " + std::to_string(s_cps.size()) +
-        "\nDeaths : " + std::to_string(s_deaths) +
-        "\nRetries : " + std::to_string(s_retries)).c_str());
+    if (pathNext()) return;
+    if (s_step > 1) { // search again with finer timing
+        s_step = 1;
+        s_nodes.clear();
+        s_try.clear();
+        return;
+    }
+    s_mode = 0;
+    Notification::create("No path found", NotificationIcon::Error)->show();
 }
 
-class $modify(LarpMenu, MenuLayer) {
+// Keeps only the pathfinder's own checkpoints (removes auto checkpoints).
+static void syncCheckpoints(PlayLayer* play) {
+    for (int i = 0; i < 100 && play->m_checkpointArray->count() > s_segments.size(); i++)
+        play->removeCheckpoint(false);
+}
+
+static void seriaStart(PauseLayer* pause, int mode) {
+    auto play = PlayLayer::get();
+    if (!play || !pause) return;
+    s_mode = 0;
+    s_inputs.clear();
+    s_next = 0;
+    if (mode == 2) {
+        std::istringstream in(utils::file::readString(pathFor(play)).unwrapOr(""));
+        Input i;
+        while (in >> i.frame >> i.down >> i.p1) s_inputs.push_back(i);
+        if (s_inputs.empty()) {
+            Notification::create("Record this level first", NotificationIcon::Error)->show();
+            return;
+        }
+    }
+    pathReset();
+    pause->onResume(nullptr);
+    play->togglePracticeMode(true);
+    s_mode = mode;
+    play->resetLevelFromStart();
+}
+
+// page 0 = installer, 1 = toolkit, 2 = pathfinder
+class SeriaPopup : public geode::Popup {
+    int m_page = 0;
+    PauseLayer* m_pause = nullptr;
+
+    void paint() {
+        auto sky = CCLayerGradient::create(ccc4(6, 16, 58, 255), ccc4(23, 70, 201, 255));
+        sky->setContentSize({284.f, 204.f});
+        sky->ignoreAnchorPointForPosition(false);
+        m_mainLayer->addChildAtPosition(sky, Anchor::Center);
+        sky->setZOrder(1);
+        float spots[5][3] = {{-115, -70, 26}, {-105, 55, 12}, {112, -50, 30}, {115, 60, 16}, {45, -85, 12}};
+        for (auto& spot : spots) {
+            auto square = CCLayerColor::create(ccc4(111, 211, 255, 45), spot[2], spot[2]);
+            square->ignoreAnchorPointForPosition(false);
+            m_mainLayer->addChildAtPosition(square, Anchor::Center, ccp(spot[0], spot[1]));
+            square->setZOrder(2);
+            square->runAction(CCRepeatForever::create(CCRotateBy::create(6.f, 360.f)));
+        }
+        m_buttonMenu->setZOrder(10);
+    }
+
+    void addText(std::string const& text, char const* font, float scale, float y) {
+        auto label = CCLabelBMFont::create(text.c_str(), font);
+        label->setScale(scale);
+        m_mainLayer->addChildAtPosition(label, Anchor::Center, ccp(0.f, y));
+        label->setZOrder(5);
+    }
+
+    void addButton(std::string const& text, char const* bg, int tag, float x, float y) {
+        auto sprite = ButtonSprite::create(text.c_str(), "bigFont.fnt", bg, .8f);
+        sprite->setScale(.6f);
+        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SeriaPopup::onButton));
+        button->setTag(tag);
+        m_buttonMenu->addChildAtPosition(button, Anchor::Center, ccp(x, y));
+    }
+
+    bool build(int page, PauseLayer* pause) {
+        if (!Popup::init(320.f, 240.f)) return false;
+        m_page = page;
+        m_pause = pause;
+        paint();
+        addText(page == 2 ? "Pathfinder" : "Seria Installer", "goldFont.fnt", .9f, 85.f);
+        auto green = "GJ_button_01.png";
+        auto blue = "GJ_button_02.png";
+        if (page == 0) {
+            if (s_ready) {
+                addText("Everything is installed", "bigFont.fnt", .5f, 15.f);
+                addText("Pause a level and tap Seria", "bigFont.fnt", .4f, -20.f);
+            } else if (Mod::get()->getSavedValue<bool>("downloadedAll", false)) {
+                addText("Restart to finish", "bigFont.fnt", .5f, 15.f);
+                addButton("Restart", green, 2, 0.f, -40.f);
+            } else {
+                addText("Counter, Macro and Pathfinder", "bigFont.fnt", .45f, 15.f);
+                addButton("Download All", green, 1, 0.f, -40.f);
+            }
+        } else if (page == 1) {
+            char const* sizes[] = {"Small", "Normal", "Big"};
+            addButton("Record", green, 3, -72.f, 45.f);
+            addButton("Replay", green, 4, 72.f, 45.f);
+            addButton(flag("counter") ? "Counter On" : "Counter Off", blue, 5, -72.f, 7.f);
+            addButton(flag("sound") ? "Sound On" : "Sound Off", blue, 6, 72.f, 7.f);
+            addButton("FPS " + std::to_string(fpsSetting()), blue, 7, -72.f, -31.f);
+            addButton(sizes[sizeSetting() % 3], blue, 8, 72.f, -31.f);
+            addButton("Pathfinder", green, 9, 0.f, -75.f);
+        } else {
+            addText("Practice mode, all game modes", "bigFont.fnt", .4f, 40.f);
+            addText("Deaths: " + std::to_string(s_deaths) + "   Checkpoints: " + std::to_string(s_segments.size()),
+                "bigFont.fnt", .4f, 12.f);
+            addButton(s_mode == 3 ? "Stop" : "Start", green, 10, 0.f, -30.f);
+            addButton("Back", blue, 11, 0.f, -75.f);
+        }
+        return true;
+    }
+
+    void onButton(CCObject* sender) {
+        int tag = static_cast<CCNode*>(sender)->getTag();
+        int page = m_page;
+        auto pause = m_pause;
+        auto mod = Mod::get();
+        if (tag == 2) {
+            utils::game::restart(true);
+            return;
+        }
+        if (tag == 3 || tag == 4 || (tag == 10 && s_mode != 3)) {
+            this->onClose(nullptr);
+            seriaStart(pause, tag == 3 ? 1 : tag == 4 ? 2 : 3);
+            return;
+        }
+        if (tag == 10) s_mode = 0;
+        if (tag == 1) mod->setSavedValue("downloadedAll", true);
+        if (tag == 5) mod->setSavedValue("counter", !flag("counter"));
+        if (tag == 6) mod->setSavedValue("sound", !flag("sound"));
+        if (tag == 7) mod->setSavedValue("fps", fpsSetting() >= 240 ? 30 : fpsSetting() * 2);
+        if (tag == 8) mod->setSavedValue("size", (sizeSetting() + 1) % 3);
+        if (tag == 9) page = 2;
+        if (tag == 11) page = 1;
+        this->onClose(nullptr);
+        SeriaPopup::create(page, pause)->show();
+    }
+
+public:
+    static SeriaPopup* create(int page, PauseLayer* pause) {
+        auto popup = new SeriaPopup;
+        if (popup->build(page, pause)) {
+            popup->autorelease();
+            return popup;
+        }
+        delete popup;
+        return nullptr;
+    }
+};
+
+class $modify(SeriaMenu, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
         static bool loaded = false;
         if (!loaded) {
             loaded = true;
-            s_ready = Mod::get()->getSavedValue<bool>("counterDownloaded");
+            s_ready = Mod::get()->getSavedValue<bool>("downloadedAll", false);
         }
-        auto icon = CCSprite::create("rook.png"_spr);
-        if (!icon) icon = CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png");
-        icon->setScale(42.f / icon->getContentSize().width);
-        auto button = CCMenuItemSpriteExtra::create(icon, this, menu_selector(LarpMenu::onLarpicy));
+        auto sprite = ButtonSprite::create("Seria", "goldFont.fnt", "GJ_button_02.png", .8f);
+        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SeriaMenu::onSeria));
         if (auto menu = this->getChildByID("bottom-menu")) {
             menu->addChild(button);
             menu->updateLayout();
         }
         return true;
     }
-    void onLarpBishop(CCObject*) {
-        if (installed()) return openSettingsPopup(Mod::get());
-        Notification::create("Install it with the rook first")->show();
-    }
-    void onLarpicy(CCObject*) {
-        bool got = Mod::get()->getSavedValue<bool>("counterDownloaded");
-        std::string state = installed() ? "READY" : got ? "restart needed" : "not downloaded";
-        std::string text = "Frame Counter: " + state +
-            "\nPathfinder: " + state + "\nYurri Hax: COMING SOON\nYurri Auto Layout: COMING SOON"
-            "\nYurri Auto Deco: COMING SOON\nYurri Co Edit: COMING SOON";
-        createQuickPopup("Seria Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
-            [got](auto, bool yes) {
-                if (!yes || installed()) return;
-                if (got) { utils::game::restart(true); return; }
-                Mod::get()->setSavedValue("counterDownloaded", true);
-                createQuickPopup("Downloaded", "Restart to enable it.", "Later", "Restart",
-                    [](auto, bool go) { if (go) utils::game::restart(true); });
-            });
-    }
+    void onSeria(CCObject*) { SeriaPopup::create(0, nullptr)->show(); }
 };
 
-class $modify(LarpPause, PauseLayer) {
+class $modify(SeriaPause, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        if (!installed()) return;
+        if (!s_ready) return;
         auto menu = CCMenu::create();
-        menu->setPosition({50.f, CCDirector::get()->getWinSize().height / 2});
-        auto record = CCMenuItemSpriteExtra::create(ButtonSprite::create("Record"), this, menu_selector(LarpPause::onLarpRecord));
-        auto replay = CCMenuItemSpriteExtra::create(ButtonSprite::create("Replay"), this, menu_selector(LarpPause::onLarpReplay));
-        record->setPosition({0.f, 20.f});
-        replay->setPosition({0.f, -20.f});
-        menu->addChild(record);
-        menu->addChild(replay);
-        auto path = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pathfind", "bigFont.fnt", "GJ_button_02.png", .7f), this, menu_selector(LarpPause::onLarpPath));
-        path->setPosition({0.f, 60.f});
-        menu->addChild(path);
-        auto counter = CCMenuItemSpriteExtra::create(ButtonSprite::create("Counter"), this, menu_selector(LarpPause::onLarpCounter));
-        counter->setPosition({0.f, -100.f});
-        menu->addChild(counter);
-        auto test = CCMenuItemSpriteExtra::create(ButtonSprite::create("Sound"), this, menu_selector(LarpPause::onLarpSound));
-        test->setPosition({0.f, -60.f});
-        menu->addChild(test);
-        menu->setID("larp-macro"_spr);
-        menu->setVisible(false);
+        menu->setPosition({70.f, CCDirector::get()->getWinSize().height * .25f});
+        auto sprite = ButtonSprite::create("Seria", "goldFont.fnt", "GJ_button_02.png", .7f);
+        menu->addChild(CCMenuItemSpriteExtra::create(sprite, this, menu_selector(SeriaPause::onSeria)));
         this->addChild(menu, 100);
-        auto toggle = CCMenu::create();
-        toggle->setPosition({50.f, CCDirector::get()->getWinSize().height / 2 + 65.f});
-        toggle->addChild(CCMenuItemSpriteExtra::create([] { auto b = CCSprite::create("bishop.png"_spr); b->setScale(42.f / b->getContentSize().width); return b; }(), this, menu_selector(LarpPause::onLarpToggle)));
-        this->addChild(toggle, 100);
     }
-    void onLarpSound(CCObject*) {
-        static int next = 0;
-        int windows[] = {30, 60, 120, 240, 480, 1000};
-        larpSound(windows[next++ % 6]);
-    }
-    void onLarpCounter(CCObject*) {
-        bool on = !Mod::get()->getSettingValue<bool>("counter");
-        Mod::get()->setSettingValue<bool>("counter", on);
-        Notification::create(on ? "Counter on" : "Counter off")->show();
-    }
-    void onLarpToggle(CCObject*) {
-        if (auto m = this->getChildByID("larp-macro"_spr)) m->setVisible(!m->isVisible());
-    }
-    void larpStart(int mode) {
-        auto play = PlayLayer::get();
-        if (!play) return;
-        s_inputs.clear();
-        s_next = 0;
-        if (mode == 2) {
-            std::istringstream in(utils::file::readString(pathFor(play)).unwrapOr(""));
-            Input i;
-            while (in >> i.frame >> i.down >> i.p1) s_inputs.push_back(i);
-            if (s_inputs.empty()) {
-                Notification::create("Record this level first", NotificationIcon::Error)->show();
-                return;
-            }
-        }
-        s_mode = mode;
-        this->onResume(nullptr);
-        play->togglePracticeMode(true);
-        play->resetLevelFromStart();
-    }
-    void onLarpPath(CCObject*) {
-        createQuickPopup("Pathfinder", "<cl>Finds a path in practice mode.</c>\n<cl>Turn Auto-Checkpoint off first.</c>",
-            "Close", s_mode == 3 ? "Stop" : "Start", [this](auto, bool yes) {
-                if (!yes) return;
-                if (s_mode == 3) { s_mode = 0; return; }
-                s_cps.clear();
-                s_retries = 0;
-                this->larpStart(3);
-                s_deaths = s_retries = 0;
-                s_best = s_reached = 0;
-                s_held = false;
-                s_plan.clear();
-                s_bestPlan.clear();
-            });
-    }
-    void onLarpRecord(CCObject*) { larpStart(1); }
-    void onLarpReplay(CCObject*) { larpStart(2); }
+    void onSeria(CCObject*) { SeriaPopup::create(1, this)->show(); }
 };
 
-class $modify(LarpPlay, PlayLayer) {
+static CCLabelBMFont* hudLabel(GJBaseGameLayer* game, std::string const& id, CCPoint anchor, CCPoint position) {
+    auto label = static_cast<CCLabelBMFont*>(game->getChildByID(id));
+    if (!label) {
+        label = CCLabelBMFont::create("", "bigFont.fnt");
+        label->setID(id);
+        label->setAnchorPoint(anchor);
+        label->setPosition(position);
+        game->addChild(label, 1000);
+    }
+    return label;
+}
+
+static void seriaUpdate(GJBaseGameLayer* game) {
+    auto play = PlayLayer::get();
+    if (!play || game != play || !s_ready) return;
+
+    if (s_mode == 3) {
+        if (game->m_player1->m_isDead) {
+            if (!s_counted) pathDied();
+        } else {
+            syncCheckpoints(play);
+            // safe spot: button released and every planned click already used
+            if (!s_held && s_toggle >= s_try.size() && s_alive - s_start >= 360) {
+                s_nodes.push_back({s_try, s_alive, 0});
+                s_segments.push_back({s_nodes, s_start});
+                s_nodes.clear();
+                s_try.clear();
+                s_toggle = 0;
+                s_retries = 0;
+                s_start = s_alive;
+                play->markCheckpoint();
+            }
+        }
+    }
+
+    auto size = CCDirector::get()->getWinSize();
+    float scales[] = {.3f, .4f, .55f};
+    float scale = scales[sizeSetting() % 3];
+
+    auto left = hudLabel(game, "seria-hud"_spr, ccp(0.f, 1.f), ccp(5.f, size.height - 20.f));
+    std::string text = s_mode == 1 ? "RECORDING\n" : s_mode == 2 ? "REPLAY\n30 60 120 240 480 1000+\n" : "";
+    if (flag("counter"))
+        text += "Frame: " + std::to_string(static_cast<int>(game->m_gameState.m_levelTime * fpsSetting()));
+    left->setScale(scale);
+    left->setString(text.c_str());
+
+    auto right = hudLabel(game, "seria-path"_spr, ccp(1.f, 1.f), ccp(size.width - 5.f, size.height - 20.f));
+    std::string info;
+    if (s_mode == 3)
+        info = "Finding path\nFrames : " + std::to_string(frameOf(game)) +
+            "\nCheckpoints placed : " + std::to_string(s_segments.size()) +
+            "\nDeaths : " + std::to_string(s_deaths) +
+            "\nRetries : " + std::to_string(s_retries);
+    right->setColor({40, 140, 255});
+    right->setScale(scale);
+    right->setString(info.c_str());
+}
+
+class $modify(SeriaPlay, PlayLayer) {
     void resetLevel() {
-        if (s_mode == 3) pathDied(this);
+        if (s_mode == 3) syncCheckpoints(this);
         PlayLayer::resetLevel();
-        int now = frameOf(this);
-        if (m_checkpointArray->count() == 0) now = 0;
+        int now = m_checkpointArray && m_checkpointArray->count() > 0 ? frameOf(this) : 0;
         if (s_mode == 1) {
             std::erase_if(s_inputs, [now](Input const& i) { return i.frame >= now; });
             for (bool p1 : {true, false}) {
@@ -244,6 +342,12 @@ class $modify(LarpPlay, PlayLayer) {
         if (s_mode == 2) {
             s_next = 0;
             while (s_next < s_inputs.size() && s_inputs[s_next].frame < now) s_next++;
+        }
+        if (s_mode == 3) {
+            std::erase_if(s_inputs, [](Input const& i) { return i.frame > s_start; });
+            s_toggle = 0;
+            s_alive = s_start;
+            s_held = s_counted = false;
         }
     }
     void levelComplete() {
@@ -259,59 +363,44 @@ class $modify(LarpPlay, PlayLayer) {
     }
     void onQuit() {
         s_mode = 0;
-        CCDirector::get()->getScheduler()->setTimeScale(1.f);
         PlayLayer::onQuit();
     }
 };
 
-class $modify(LarpGame, GJBaseGameLayer) {
+class $modify(SeriaGame, GJBaseGameLayer) {
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if ((s_mode == 1 || s_mode == 3) && button == 1) s_inputs.push_back({frameOf(this), down, isPlayer1});
+        if (button == 1 && (s_mode == 1 || s_mode == 3) && PlayLayer::get())
+            s_inputs.push_back({frameOf(this), down, isPlayer1});
     }
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         auto play = PlayLayer::get();
-        if (s_mode >= 2 && play && !play->m_isPracticeMode) s_mode = 0;
-        if (s_mode == 3 && play && !m_player1->m_isDead) {
-            int from = s_cps.empty() ? 0 : s_cps.back();
-            s_reached = std::max(0, frameOf(this) - from) / 2;
-            while (s_plan.size() <= s_reached) {
-                bool last = !s_plan.empty() && s_plan.back();
-                s_plan.push_back(std::rand() % 100 < 6 ? !last : last);
-            }
-            bool want = s_plan[s_reached];
-            if (want != s_held) {
-                s_held = want;
-                this->handleButton(want, 1, true);
-            }
-        }
-        if (s_mode == 2) {
+        if (play && s_mode >= 2 && !play->m_isPracticeMode) s_mode = 0;
+        if (play && s_mode == 2) {
             while (s_next < s_inputs.size() && s_inputs[s_next].frame <= frameOf(this)) {
                 auto i = s_inputs[s_next++];
                 this->handleButton(i.down, 1, i.p1);
-                if (i.down && Mod::get()->getSettingValue<bool>("sound"))
-                    FMODAudioEngine::sharedEngine()->playEffect("playSound_01.ogg");
+                if (i.down && flag("sound")) {
+                    int fps = fpsSetting();
+                    float speed = fps == 30 ? 1.5f : fps == 60 ? 1.05f : fps == 120 ? .74f : .5f;
+                    FMODAudioEngine::sharedEngine()->playEffect("gold01.ogg", speed, 1.f, 1.f);
+                }
+            }
+        }
+        if (play && s_mode == 3 && !m_player1->m_isDead) {
+            int frame = frameOf(this);
+            s_alive = frame;
+            while (s_toggle < s_try.size() && s_try[s_toggle] <= frame) s_toggle++;
+            bool want = s_toggle % 2 == 1;
+            if (want != s_held) {
+                s_held = want;
+                this->handleButton(want, 1, true);
             }
         }
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
     }
     void update(float dt) {
         GJBaseGameLayer::update(dt);
-        pathUpdate(this);
-        if (!installed()) return;
-        auto label = static_cast<CCLabelBMFont*>(this->getChildByID("larp-hud"_spr));
-        if (!label) {
-            label = CCLabelBMFont::create("", "bigFont.fnt");
-            label->setID("larp-hud"_spr);
-            label->setScale(0.4f);
-            label->setAnchorPoint({0.f, 1.f});
-            label->setPosition({5.f, CCDirector::get()->getWinSize().height - 20.f});
-            this->addChild(label, 1000);
-        }
-        std::string text = s_mode == 1 ? "RECORDING\n" : s_mode == 2 ? "REPLAY\n" : "";
-        if (Mod::get()->getSettingValue<bool>("counter")) text += "Frame: " + std::to_string(static_cast<int>(m_gameState.m_levelTime * Mod::get()->getSettingValue<int64_t>("fps")));
-        label->setScale(static_cast<float>(Mod::get()->getSettingValue<double>("size")));
-        if (s_mode == 2) text += "\n30 60 120 240 480 1000+";
-        label->setString(text.c_str());
+        seriaUpdate(this);
     }
 };
