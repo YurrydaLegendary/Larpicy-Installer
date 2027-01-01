@@ -33,31 +33,43 @@ static void larpSound(int fps) {
 }
 
 static void pathDied(PlayLayer* play) {
+    static int tries = 0;
     s_deaths++;
     s_retries++;
     if (s_reached + 1 > s_best && s_reached < s_plan.size()) {
         s_best = s_reached + 1;
         s_bestPlan.assign(s_plan.begin(), s_plan.begin() + s_best);
-    }
-    if (s_retries % 40 == 0) { s_best = 0; s_bestPlan.clear(); }
-    if (s_retries > 80 && !s_cps.empty()) {
-        play->removeCheckpoint(false);
-        s_cps.pop_back();
-        s_retries = 0;
+        tries = 0;
+    } else tries++;
+    if (tries >= 360) {
+        if (!s_cps.empty()) {
+            play->removeCheckpoint(false);
+            s_cps.pop_back();
+        }
+        tries = s_retries = 0;
         s_best = 0;
         s_bestPlan.clear();
     }
     int from = s_cps.empty() ? 0 : s_cps.back();
     std::erase_if(s_inputs, [from](Input const& i) { return i.frame >= from; });
-    size_t cut = std::rand() % 60 + 1;
+    size_t lengths[] = {2, 8, 30};
+    size_t back = tries % 120 + 1;
     s_plan = s_bestPlan;
-    s_plan.resize(s_plan.size() > cut ? s_plan.size() - cut : 0);
+    s_plan.resize(s_plan.size() > back ? s_plan.size() - back : 0);
+    if (!s_bestPlan.empty()) {
+        bool last = !s_plan.empty() && s_plan.back();
+        s_plan.insert(s_plan.end(), lengths[tries / 120 % 3], !last);
+        s_plan.push_back(last);
+    }
     s_held = false;
     s_reached = 0;
 }
 
 static void pathUpdate(GJBaseGameLayer* game) {
     auto play = PlayLayer::get();
+    auto clock = CCDirector::get()->getScheduler();
+    if (play && s_mode == 3) clock->setTimeScale(3.f);
+    else if (clock->getTimeScale() == 3.f) clock->setTimeScale(1.f);
     auto label = static_cast<CCLabelBMFont*>(game->getChildByID("larp-path"_spr));
     if (!play || s_mode != 3) {
         if (label) label->setVisible(false);
@@ -247,6 +259,7 @@ class $modify(LarpPlay, PlayLayer) {
     }
     void onQuit() {
         s_mode = 0;
+        CCDirector::get()->getScheduler()->setTimeScale(1.f);
         PlayLayer::onQuit();
     }
 };
@@ -261,10 +274,10 @@ class $modify(LarpGame, GJBaseGameLayer) {
         if (s_mode >= 2 && play && !play->m_isPracticeMode) s_mode = 0;
         if (s_mode == 3 && play && !m_player1->m_isDead) {
             int from = s_cps.empty() ? 0 : s_cps.back();
-            s_reached = std::max(0, frameOf(this) - from) / 4;
+            s_reached = std::max(0, frameOf(this) - from) / 2;
             while (s_plan.size() <= s_reached) {
                 bool last = !s_plan.empty() && s_plan.back();
-                s_plan.push_back(std::rand() % 100 < 12 ? !last : last);
+                s_plan.push_back(std::rand() % 100 < 6 ? !last : last);
             }
             bool want = s_plan[s_reached];
             if (want != s_held) {
