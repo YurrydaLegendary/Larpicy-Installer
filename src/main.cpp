@@ -10,7 +10,12 @@ using namespace geode::prelude;
 struct Input { int frame; bool down; bool p1; };
 static std::vector<Input> s_inputs;
 static size_t s_next = 0;
-static int s_mode = 0; // 0 off, 1 record, 2 replay
+static int s_mode = 0;
+static bool s_held = false;
+static int s_deaths = 0, s_retries = 0;
+static size_t s_best = 0, s_reached = 0;
+static std::vector<int> s_cps;
+static std::vector<bool> s_plan, s_bestPlan; // 0 off, 1 record, 2 replay
 
 static bool s_ready = false;
 static bool installed() { return s_ready; }
@@ -25,6 +30,68 @@ static void larpSound(int fps) {
     float speed = fps == 30 ? 1.5f : fps == 60 ? 1.05f : fps == 120 ? 0.74f : fps == 480 ? 0.35f : 0.5f;
     FMODAudioEngine::sharedEngine()->playEffect("gold01.ogg", speed, 1.f, 1.f);
     Notification::create(fps >= 1000 ? std::string("1000+") : std::to_string(fps))->show();
+}
+
+static void pathDied(PlayLayer* play) {
+    s_deaths++;
+    s_retries++;
+    if (s_reached + 1 > s_best && s_reached < s_plan.size()) {
+        s_best = s_reached + 1;
+        s_bestPlan.assign(s_plan.begin(), s_plan.begin() + s_best);
+    }
+    if (s_retries % 40 == 0) { s_best = 0; s_bestPlan.clear(); }
+    if (s_retries > 80 && !s_cps.empty()) {
+        play->removeCheckpoint(false);
+        s_cps.pop_back();
+        s_retries = 0;
+        s_best = 0;
+        s_bestPlan.clear();
+    }
+    int from = s_cps.empty() ? 0 : s_cps.back();
+    std::erase_if(s_inputs, [from](Input const& i) { return i.frame >= from; });
+    size_t cut = std::rand() % 60 + 1;
+    s_plan = s_bestPlan;
+    s_plan.resize(s_plan.size() > cut ? s_plan.size() - cut : 0);
+    s_held = false;
+    s_reached = 0;
+}
+
+static void pathUpdate(GJBaseGameLayer* game) {
+    auto play = PlayLayer::get();
+    auto label = static_cast<CCLabelBMFont*>(game->getChildByID("larp-path"_spr));
+    if (!play || s_mode != 3) {
+        if (label) label->setVisible(false);
+        return;
+    }
+    if (!label) {
+        auto size = CCDirector::get()->getWinSize();
+        label = CCLabelBMFont::create("", "bigFont.fnt");
+        label->setID("larp-path"_spr);
+        label->setColor({40, 140, 255});
+        label->setScale(0.4f);
+        label->setAnchorPoint({1.f, 1.f});
+        label->setPosition({size.width - 5.f, size.height - 20.f});
+        game->addChild(label, 1000);
+    }
+    label->setVisible(true);
+    int from = s_cps.empty() ? 0 : s_cps.back();
+    if (!game->m_player1->m_isDead && frameOf(game) - from >= 360) {
+        if (s_held) {
+            game->handleButton(false, 1, true);
+            if (!s_inputs.empty()) s_inputs.back().frame--;
+            s_held = false;
+        }
+        s_cps.push_back(frameOf(game));
+        play->markCheckpoint();
+        s_plan.clear();
+        s_bestPlan.clear();
+        s_best = s_reached = 0;
+        s_retries = 0;
+    }
+    label->setString(("Finding path\nFrames : " + std::to_string(frameOf(game)) +
+        "\nCheckpoints placed : " + std::to_string(s_cps.size()) +
+        "\nDeaths : " + std::to_string(s_deaths) +
+        "\nRetries : " + std::to_string(s_retries)).c_str());
 }
 
 class $modify(LarpMenu, MenuLayer) {
@@ -53,7 +120,7 @@ class $modify(LarpMenu, MenuLayer) {
         bool got = Mod::get()->getSavedValue<bool>("counterDownloaded");
         std::string state = installed() ? "READY" : got ? "restart needed" : "not downloaded";
         std::string text = "Frame Counter: " + state +
-            "\nPathfinder: COMING SOON\nYurri Hax: COMING SOON\nYurri Auto Layout: COMING SOON"
+            "\nPathfinder: " + state + "\nYurri Hax: COMING SOON\nYurri Auto Layout: COMING SOON"
             "\nYurri Auto Deco: COMING SOON\nYurri Co Edit: COMING SOON";
         createQuickPopup("Larpicy Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
             [got](auto, bool yes) {
@@ -78,6 +145,9 @@ class $modify(LarpPause, PauseLayer) {
         replay->setPosition({0.f, -20.f});
         menu->addChild(record);
         menu->addChild(replay);
+        auto path = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pathfind", "bigFont.fnt", "GJ_button_02.png", .7f), this, menu_selector(LarpPause::onLarpPath));
+        path->setPosition({0.f, 60.f});
+        menu->addChild(path);
         auto counter = CCMenuItemSpriteExtra::create(ButtonSprite::create("Counter"), this, menu_selector(LarpPause::onLarpCounter));
         counter->setPosition({0.f, -100.f});
         menu->addChild(counter);
@@ -124,12 +194,28 @@ class $modify(LarpPause, PauseLayer) {
         play->togglePracticeMode(true);
         play->resetLevelFromStart();
     }
+    void onLarpPath(CCObject*) {
+        createQuickPopup("Pathfinder", "<cl>Finds a path in practice mode.</c>\n<cl>Turn Auto-Checkpoint off first.</c>",
+            "Close", s_mode == 3 ? "Stop" : "Start", [this](auto, bool yes) {
+                if (!yes) return;
+                if (s_mode == 3) { s_mode = 0; return; }
+                s_cps.clear();
+                s_retries = 0;
+                this->larpStart(3);
+                s_deaths = s_retries = 0;
+                s_best = s_reached = 0;
+                s_held = false;
+                s_plan.clear();
+                s_bestPlan.clear();
+            });
+    }
     void onLarpRecord(CCObject*) { larpStart(1); }
     void onLarpReplay(CCObject*) { larpStart(2); }
 };
 
 class $modify(LarpPlay, PlayLayer) {
     void resetLevel() {
+        if (s_mode == 3) pathDied(this);
         PlayLayer::resetLevel();
         int now = frameOf(this);
         if (m_checkpointArray->count() == 0) now = 0;
@@ -150,7 +236,7 @@ class $modify(LarpPlay, PlayLayer) {
     }
     void levelComplete() {
         PlayLayer::levelComplete();
-        if (s_mode == 1) {
+        if (s_mode == 1 || s_mode == 3) {
             std::string data;
             for (auto const& i : s_inputs)
                 data += std::to_string(i.frame) + " " + std::to_string(i.down) + " " + std::to_string(i.p1) + "\n";
@@ -168,9 +254,24 @@ class $modify(LarpPlay, PlayLayer) {
 class $modify(LarpGame, GJBaseGameLayer) {
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if (s_mode == 1 && button == 1) s_inputs.push_back({frameOf(this), down, isPlayer1});
+        if ((s_mode == 1 || s_mode == 3) && button == 1) s_inputs.push_back({frameOf(this), down, isPlayer1});
     }
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        auto play = PlayLayer::get();
+        if (s_mode >= 2 && play && !play->m_isPracticeMode) s_mode = 0;
+        if (s_mode == 3 && play && !m_player1->m_isDead) {
+            int from = s_cps.empty() ? 0 : s_cps.back();
+            s_reached = std::max(0, frameOf(this) - from) / 4;
+            while (s_plan.size() <= s_reached) {
+                bool last = !s_plan.empty() && s_plan.back();
+                s_plan.push_back(std::rand() % 100 < 12 ? !last : last);
+            }
+            bool want = s_plan[s_reached];
+            if (want != s_held) {
+                s_held = want;
+                this->handleButton(want, 1, true);
+            }
+        }
         if (s_mode == 2) {
             while (s_next < s_inputs.size() && s_inputs[s_next].frame <= frameOf(this)) {
                 auto i = s_inputs[s_next++];
@@ -183,6 +284,7 @@ class $modify(LarpGame, GJBaseGameLayer) {
     }
     void update(float dt) {
         GJBaseGameLayer::update(dt);
+        pathUpdate(this);
         if (!installed()) return;
         auto label = static_cast<CCLabelBMFont*>(this->getChildByID("larp-hud"_spr));
         if (!label) {
