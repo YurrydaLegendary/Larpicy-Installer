@@ -125,10 +125,10 @@ class $modify(LarpMenu, MenuLayer) {
         createQuickPopup("Larpicy Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
             [got](auto, bool yes) {
                 if (!yes || installed()) return;
-                if (got) { utils::game::restart(); return; }
+                if (got) { utils::game::restart(true); return; }
                 Mod::get()->setSavedValue("counterDownloaded", true);
                 createQuickPopup("Downloaded", "Restart to enable it.", "Later", "Restart",
-                    [](auto, bool go) { if (go) utils::game::restart(); });
+                    [](auto, bool go) { if (go) utils::game::restart(true); });
             });
     }
 };
