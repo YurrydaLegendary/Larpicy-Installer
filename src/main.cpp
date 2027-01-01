@@ -134,7 +134,7 @@ class $modify(LarpMenu, MenuLayer) {
         std::string text = "Frame Counter: " + state +
             "\nPathfinder: " + state + "\nYurri Hax: COMING SOON\nYurri Auto Layout: COMING SOON"
             "\nYurri Auto Deco: COMING SOON\nYurri Co Edit: COMING SOON";
-        createQuickPopup("Larpicy Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
+        createQuickPopup("Seria Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
             [got](auto, bool yes) {
                 if (!yes || installed()) return;
                 if (got) { utils::game::restart(true); return; }
