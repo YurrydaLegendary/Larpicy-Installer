@@ -12,7 +12,8 @@ static std::vector<Input> s_inputs;
 static size_t s_next = 0;
 static int s_mode = 0; // 0 off, 1 record, 2 replay
 
-static bool installed() { return Mod::get()->getSavedValue<bool>("installed"); }
+static bool s_ready = false;
+static bool installed() { return s_ready; }
 static int frameOf(GJBaseGameLayer* game) {
     return static_cast<int>(game->m_gameState.m_levelTime * 240.0);
 }
@@ -29,6 +30,11 @@ static void larpSound(int fps) {
 class $modify(LarpMenu, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
+        static bool loaded = false;
+        if (!loaded) {
+            loaded = true;
+            s_ready = Mod::get()->getSavedValue<bool>("counterDownloaded");
+        }
         auto icon = CCSprite::create("rook.png"_spr);
         if (!icon) icon = CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png");
         icon->setScale(42.f / icon->getContentSize().width);
@@ -44,9 +50,19 @@ class $modify(LarpMenu, MenuLayer) {
         Notification::create("Install it with the rook first")->show();
     }
     void onLarpicy(CCObject*) {
-        if (installed()) return Notification::create("Frame Counter is installed")->show();
-        createQuickPopup("Larpicy Installer", "Install Frame Counter?", "Cancel", "Install",
-            [](auto, bool yes) { if (yes) Mod::get()->setSavedValue("installed", true); });
+        bool got = Mod::get()->getSavedValue<bool>("counterDownloaded");
+        std::string state = installed() ? "READY" : got ? "restart needed" : "not downloaded";
+        std::string text = "Frame Counter: " + state +
+            "\nPathfinder: COMING SOON\nYurri Hax: COMING SOON\nYurri Auto Layout: COMING SOON"
+            "\nYurri Auto Deco: COMING SOON\nYurri Co Edit: COMING SOON";
+        createQuickPopup("Larpicy Installer", text, "Close", installed() ? "OK" : got ? "Restart" : "Download",
+            [got](auto, bool yes) {
+                if (!yes || installed()) return;
+                if (got) { utils::game::restart(); return; }
+                Mod::get()->setSavedValue("counterDownloaded", true);
+                createQuickPopup("Downloaded", "Restart to enable it.", "Later", "Restart",
+                    [](auto, bool go) { if (go) utils::game::restart(); });
+            });
     }
 };
 
@@ -116,6 +132,7 @@ class $modify(LarpPlay, PlayLayer) {
     void resetLevel() {
         PlayLayer::resetLevel();
         int now = frameOf(this);
+        if (m_checkpointArray->count() == 0) now = 0;
         if (s_mode == 1) {
             std::erase_if(s_inputs, [now](Input const& i) { return i.frame >= now; });
             for (bool p1 : {true, false}) {
