@@ -1,11 +1,11 @@
-#include <Geode/Geode.hpp>
-git add -A && git commit -m "Seria menus" && git pull --no-rebase --no-edit && git push
 #include <Geode/ui/Popup.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <sstream>
+#include <algorithm>
+#include <cmath>
 
 using namespace geode::prelude;
 
@@ -99,6 +99,94 @@ static void syncCheckpoints(PlayLayer* play) {
         play->removeCheckpoint(false);
 }
 
+// ---------- trajectory: red = no jump, green = jump ----------
+static constexpr float LOOK = 150.f; // 5 blocks
+struct Box { CCRect rect; bool hazard; };
+static std::vector<Box> s_boxes;
+static bool s_auto = false;
+static int s_lastFrame = -1;
+static CCPoint s_lastPos;
+static double s_vx = 0, s_vy = 0;
+
+static void loadBoxes(GJBaseGameLayer* game) {
+    s_boxes.clear();
+    for (unsigned int i = 0; i < game->m_objects->count(); i++) {
+        auto obj = static_cast<GameObject*>(game->m_objects->objectAtIndex(i));
+        bool hazard = obj->m_objectType == GameObjectType::Hazard || obj->m_objectType == GameObjectType::AnimatedHazard;
+        if (hazard || obj->m_objectType == GameObjectType::Solid) s_boxes.push_back({obj->getObjectRect(), hazard});
+    }
+}
+
+// Returns how far the player gets (up to LOOK) with the button held or not.
+static float predict(PlayerObject* player, bool hold, std::vector<Box> const& near, CCDrawNode* draw) {
+    bool ship = player->m_isShip, wave = player->m_isDart, ufo = player->m_isBird;
+    float flip = player->m_isUpsideDown ? -1.f : 1.f;
+    float half = player->getObjectRect().size.width * .45f;
+    CCPoint pos = player->getPosition();
+    float startX = pos.x;
+    float v = static_cast<float>(s_vy), vx = static_cast<float>(s_vx), dt = 1.f / 240.f;
+    bool grounded = std::abs(v) < 10.f;
+    if (ufo && hold) v = 420.f * flip;
+    auto color = hold ? ccc4f(0.f, 1.f, 0.f, 1.f) : ccc4f(1.f, 0.f, 0.f, 1.f);
+    CCPoint last = pos;
+    for (int step = 0; step < 600 && pos.x - startX < LOOK; step++) {
+        if (wave) v = (hold ? vx : -vx) * flip;
+        else if (ship) v = std::clamp(v + (hold ? 900.f : -800.f) * flip * dt, -400.f, 400.f);
+        else {
+            if (!ufo && hold && grounded) v = 600.f * flip;
+            v = std::clamp(v - (ufo ? 1700.f : 2800.f) * flip * dt, -900.f, 900.f);
+        }
+        grounded = false;
+        CCPoint next = ccp(pos.x + vx * dt, pos.y + v * dt);
+        if (next.y - half < 90.f) {
+            next.y = 90.f + half;
+            v = 0.f;
+            grounded = flip > 0;
+        }
+        CCRect body(next.x - half, next.y - half, half * 2, half * 2);
+        for (auto const& box : near) {
+            if (!body.intersectsRect(box.rect)) continue;
+            if (box.hazard || wave) return pos.x - startX;
+            float top = box.rect.getMaxY(), bottom = box.rect.getMinY();
+            bool fromAbove = pos.y - half >= top - 8.f;
+            bool fromBelow = pos.y + half <= bottom + 8.f;
+            if (fromAbove && (flip > 0 || ship)) next.y = top + half, grounded = flip > 0;
+            else if (fromBelow && (flip < 0 || ship)) next.y = bottom - half, grounded = flip < 0;
+            else return pos.x - startX;
+            v = 0.f;
+        }
+        pos = next;
+        if (step % 6 == 0) {
+            draw->drawSegment(last, pos, 1.f, color);
+            last = pos;
+        }
+    }
+    return LOOK;
+}
+
+// Decides what the button should be from the two predicted paths.
+static bool trajectoryChoice(GJBaseGameLayer* game) {
+    auto draw = static_cast<CCDrawNode*>(game->m_objectLayer->getChildByID("seria-traj"_spr));
+    if (!draw) {
+        draw = CCDrawNode::create();
+        draw->setID("seria-traj"_spr);
+        game->m_objectLayer->addChild(draw, 1000);
+    }
+    draw->clear();
+    auto player = game->m_player1;
+    // ball, spider and swing are left to trial and error
+    if (s_vx < 50 || player->m_isBall || player->m_isSpider || player->m_isSwing) return false;
+    std::vector<Box> near;
+    float x = player->getPositionX();
+    for (auto const& box : s_boxes)
+        if (box.rect.getMaxX() > x - 30.f && box.rect.getMinX() < x + LOOK + 30.f) near.push_back(box);
+    float red = predict(player, false, near, draw);
+    float green = predict(player, true, near, draw);
+    if (red >= LOOK) return false;
+    if (green >= LOOK && red > 70.f) return false; // not time to jump yet
+    return green > red;
+}
+
 static void seriaStart(PauseLayer* pause, int mode) {
     auto play = PlayLayer::get();
     if (!play || !pause) return;
@@ -115,6 +203,7 @@ static void seriaStart(PauseLayer* pause, int mode) {
         }
     }
     pathReset();
+    if (mode == 3) loadBoxes(play);
     pause->onResume(nullptr);
     play->togglePracticeMode(true);
     s_mode = mode;
@@ -348,6 +437,9 @@ class $modify(SeriaPlay, PlayLayer) {
             s_toggle = 0;
             s_alive = s_start;
             s_held = s_counted = false;
+            s_auto = false;
+            s_lastFrame = -1;
+            s_vx = s_vy = 0;
         }
     }
     void levelComplete() {
@@ -391,7 +483,17 @@ class $modify(SeriaGame, GJBaseGameLayer) {
             int frame = frameOf(this);
             s_alive = frame;
             while (s_toggle < s_try.size() && s_try[s_toggle] <= frame) s_toggle++;
-            bool want = s_toggle % 2 == 1;
+            if (frame != s_lastFrame) {
+                CCPoint pos = m_player1->getPosition();
+                if (s_lastFrame >= 0 && frame > s_lastFrame) {
+                    s_vx = (pos.x - s_lastPos.x) * 240.0 / (frame - s_lastFrame);
+                    s_vy = (pos.y - s_lastPos.y) * 240.0 / (frame - s_lastFrame);
+                }
+                s_lastPos = pos;
+                s_lastFrame = frame;
+                if (frame % 4 == 0) s_auto = trajectoryChoice(this);
+            }
+            bool want = s_auto != (s_toggle % 2 == 1); // search flips the trajectory's choice
             if (want != s_held) {
                 s_held = want;
                 this->handleButton(want, 1, true);
