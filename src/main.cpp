@@ -118,7 +118,7 @@ static void loadBoxes(GJBaseGameLayer* game) {
 }
 
 // Returns how far the player gets (up to LOOK) with the button held or not.
-static float predict(PlayerObject* player, bool hold, std::vector<Box> const& near, CCDrawNode* draw) {
+static float predict(PlayerObject* player, bool hold, std::vector<Box> const& nearby, CCDrawNode* draw) {
     bool ship = player->m_isShip, wave = player->m_isDart, ufo = player->m_isBird;
     float flip = player->m_isUpsideDown ? -1.f : 1.f;
     float half = player->getObjectRect().size.width * .45f;
@@ -144,7 +144,7 @@ static float predict(PlayerObject* player, bool hold, std::vector<Box> const& ne
             grounded = flip > 0;
         }
         CCRect body(next.x - half, next.y - half, half * 2, half * 2);
-        for (auto const& box : near) {
+        for (auto const& box : nearby) {
             if (!body.intersectsRect(box.rect)) continue;
             if (box.hazard || wave) return pos.x - startX;
             float top = box.rect.getMaxY(), bottom = box.rect.getMinY();
@@ -176,12 +176,12 @@ static bool trajectoryChoice(GJBaseGameLayer* game) {
     auto player = game->m_player1;
     // ball, spider and swing are left to trial and error
     if (s_vx < 50 || player->m_isBall || player->m_isSpider || player->m_isSwing) return false;
-    std::vector<Box> near;
+    std::vector<Box> nearby;
     float x = player->getPositionX();
     for (auto const& box : s_boxes)
-        if (box.rect.getMaxX() > x - 30.f && box.rect.getMinX() < x + LOOK + 30.f) near.push_back(box);
-    float red = predict(player, false, near, draw);
-    float green = predict(player, true, near, draw);
+        if (box.rect.getMaxX() > x - 30.f && box.rect.getMinX() < x + LOOK + 30.f) nearby.push_back(box);
+    float red = predict(player, false, nearby, draw);
+    float green = predict(player, true, nearby, draw);
     if (red >= LOOK) return false;
     if (green >= LOOK && red > 70.f) return false; // not time to jump yet
     return green > red;
